@@ -607,7 +607,6 @@ static void WINAPI Load(HMODULE hModule)
 
 					laststate = true;
 				}
-				continue;
 			}
 
 			Sleep(500);
