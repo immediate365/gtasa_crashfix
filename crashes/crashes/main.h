@@ -1,5 +1,5 @@
 #pragma once
 
-#define VERSION 2.52f
+#define VERSION 2.53f
 
 void DownloadUpdate(char* url);
