@@ -6,7 +6,9 @@ This mod does the following things:
 - Fixes aproxamently 30 crashes that can occur in GTA:SA.
 - Allows all resolutions and aspect ratios to be used.
 - Enables windowed mode (alt + enter).
-- The game continues processing even while in the pause menu.
+- The game continues processing even while in the pause menu (set `menupause 1` in crashes.cfg to fully pause instead, or `menumute 1` to only mute the sound).
+- The game can keep running while alt-tabbed (set `alttabpause 0` in crashes.cfg).
+- Borderless fullscreen, so alt-tabbing is instant (set `borderless 1` in crashes.cfg).
 - Removes interior music.
 - Removes clouds to help increase FPS.
 - Disables parts of the frame limiter to increase FPS.

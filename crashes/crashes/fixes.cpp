@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include "fixes.h"
 #include "multiplayer_hooksystem.h"
+#include "memory.h"
 
 
 #define HOOKPOS_GetFxQuality                0x49EA50
@@ -308,6 +309,84 @@ void InstallPauseMapTilesFix()
 			HookInstallCall(address, (DWORD)StreamRadarSectionsUnlessMenuActive);
 			return;
 		}
+	}
+}
+
+#define VAR_UserPause                                      0xB7CB49
+#define JMP_OpenMenu_StartUserPause                        0x574627
+#define CALL_CloseMenu_EndUserPause                        0x576D13
+
+void __cdecl StartUserPause()
+{
+	*(volatile bool*)VAR_UserPause = true;
+}
+
+void __cdecl EndUserPause()
+{
+	*(volatile bool*)VAR_UserPause = false;
+}
+
+void EnableMenuPause()
+{
+	HookInstall(JMP_OpenMenu_StartUserPause, (DWORD)StartUserPause, 5);
+	HookInstallCall(CALL_CloseMenu_EndUserPause, (DWORD)EndUserPause);
+}
+
+#define FUNC_CAEAudioHardware_RescaleChannelVolumes        0x4D8990
+#define CALL_RescaleChannelVolumes                         0x4D9888
+#define OFFSET_MusicFader                                  0x418
+#define OFFSET_EffectsFader                                0x41C
+
+typedef void (__thiscall *RescaleChannelVolumes_t)(BYTE* audioHardware);
+
+void __fastcall RescaleChannelVolumesMutedInMenu(BYTE* audioHardware, void*)
+{
+	RescaleChannelVolumes_t rescaleChannelVolumes = (RescaleChannelVolumes_t)FUNC_CAEAudioHardware_RescaleChannelVolumes;
+	if (!*(volatile bool*)VAR_MenuActive)
+	{
+		rescaleChannelVolumes(audioHardware);
+		return;
+	}
+
+	float* musicFader = (float*)(audioHardware + OFFSET_MusicFader);
+	float* effectsFader = (float*)(audioHardware + OFFSET_EffectsFader);
+	float previousMusicFader = *musicFader;
+	float previousEffectsFader = *effectsFader;
+
+	*musicFader = 0.0f;
+	*effectsFader = 0.0f;
+	rescaleChannelVolumes(audioHardware);
+	*musicFader = previousMusicFader;
+	*effectsFader = previousEffectsFader;
+}
+
+void EnableMenuMute()
+{
+	HookInstallCall(CALL_RescaleChannelVolumes, (DWORD)RescaleChannelVolumesMutedInMenu);
+}
+
+#define CALL_WindowDeactivated_PauseAllSounds              0x747FA5
+#define VALUE_WindowDeactivated_IsForeground               0x747FB6
+#define VALUE_FocusLost_IsForeground                       0x74805A
+#define VALUE_FocusGained_OpenMenu                         0x53BC78
+
+void DisableAltTabPause()
+{
+	MemSet((void*)CALL_WindowDeactivated_PauseAllSounds, 0x90, 5);
+	MemPut<BYTE>(VALUE_WindowDeactivated_IsForeground, 1);
+	MemPut<BYTE>(VALUE_FocusLost_IsForeground, 1);
+	MemPut<BYTE>(VALUE_FocusGained_OpenMenu, 0);
+}
+
+#define JL_WindowNarrowerThanResolution                    0x4CCF64
+#define JL_WindowShorterThanResolution                     0x4CCF6D
+
+void DisableWindowSizeCheck()
+{
+	if (*(WORD*)JL_WindowNarrowerThanResolution == 0xD37C && *(WORD*)JL_WindowShorterThanResolution == 0xCA7C)
+	{
+		MemSet((void*)JL_WindowNarrowerThanResolution, 0x90, 2);
+		MemSet((void*)JL_WindowShorterThanResolution, 0x90, 2);
 	}
 }
 

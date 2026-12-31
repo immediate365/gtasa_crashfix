@@ -9,11 +9,11 @@
 #include "quickload.h"
 #include "main.h"
 #include "fixes.h"
+#include "borderless.h"
 #include "Addresses.h"
 #include "CParseCommandLine.h"
 #include <iostream>
 #include <fstream>
-#include <Wininet.h>
 #include "crashes.h"
 
 using namespace std;
@@ -23,6 +23,42 @@ CVector vecCenterOfWorld;
 HMODULE g_hMod = 0;
 
 static void WINAPI Load(HMODULE hModule);
+
+static std::string GetConfigPath(HMODULE hModule)
+{
+	char module[MAX_PATH];
+	GetModuleFileName(hModule, module, sizeof(module));
+	std::string path(module);
+	return path.substr(0, path.find_last_of("\\")) + "\\crashes.cfg";
+}
+
+static int ReadSetting(HMODULE hModule, const char* name, int defaultValue)
+{
+	ifstream file(GetConfigPath(hModule));
+	string type;
+	int value;
+	while (file >> type >> value)
+	{
+		if (type.compare(name) == 0)
+		{
+			return value;
+		}
+	}
+	return defaultValue;
+}
+
+static void EnableBorderless(HMODULE hModule)
+{
+	DWORD oldProt;
+	VirtualProtect((LPVOID)0x401000, 0x4A3000, PAGE_EXECUTE_READWRITE, &oldProt);
+
+	DisableWindowSizeCheck();
+	if (ReadSetting(hModule, "alttabpause", 1) == 0)
+	{
+		DisableAltTabPause();
+	}
+	InstallBorderlessMode();
+}
 
 BOOL APIENTRY DllMain( HMODULE hModule,
                        DWORD  ul_reason_for_call,
@@ -34,6 +70,10 @@ BOOL APIENTRY DllMain( HMODULE hModule,
 		case DLL_PROCESS_ATTACH:
 		{
 			g_hMod = hModule;
+			if (ReadSetting(hModule, "borderless", 0) != 0)
+			{
+				EnableBorderless(hModule);
+			}
 			HANDLE hThread = CreateThread(0, 0, (LPTHREAD_START_ROUTINE)Load, hModule, 0, 0);
 			if (hThread == NULL) 
 			{
@@ -62,61 +102,6 @@ void SetHeatHazeEnabled ( bool bEnabled )
         MemPut < BYTE > ( 0x701780, 0xC3 );
 }
 
-void checkForUpdate() {
-	remove("crashes.delete");
-	HINTERNET hNet, hNetFile;
-
-	hNet = InternetOpenA("Mozilla/5.0", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
-	if(hNet == NULL)
-		return;
-
-		hNetFile = InternetOpenUrlA(hNet, "https://raw.githubusercontent.com/Whitetigerswt/gtasa_crashfix/master/LatestVersion.txt", 0, 0, 0, 0);
-
-	if(hNetFile == NULL)
-		return;
-
-	char szLatestVersion[256];
-	DWORD dwBytesRead = 0;
-	do {
-		InternetReadFile(hNetFile, (LPVOID)szLatestVersion, 256, &dwBytesRead);
-	} while(dwBytesRead > 0);
-
-	float version;
-	char* url = new char[200];
-	sscanf_s(szLatestVersion, "%f %s", &version, url, 200);
-
-	if(version > VERSION) {
-		DeleteUrlCacheEntry(url);
-
-		char currentDir[MAX_PATH + 15];
-		GetCurrentDirectory( MAX_PATH, currentDir );
-
-		strcat_s(currentDir, "\\crashes.delete_");
-
-		DeleteFile(currentDir);
-
-		HRESULT hr = URLDownloadToFile(NULL, url, currentDir, 0, NULL); 
-
-		if(SUCCEEDED(hr)) {
-			char currentMod[MAX_PATH + 15];
-			GetModuleFileName(g_hMod, currentMod, MAX_PATH+15);
-
-			currentMod[strlen(currentMod)] = '\0';
-
-			rename(currentMod, "crashes.delete");
-
-			rename(currentDir, "crashes.asi");
-
-			LoadLibrary("crashes.asi");
-			delete[] url;
-
-			FreeLibraryAndExitThread(g_hMod, 0);
-		}
-	}
-	delete[] url;
-}
-
-
 static void WINAPI Load(HMODULE hModule) 
 {
 	DWORD oldProt;
@@ -141,13 +126,6 @@ static void WINAPI Load(HMODULE hModule)
 
 	// Allow windowed mode. Alt+enter to activate (reversed addresses from http://ugbase.eu/index.php?threads/gta-sa-multiprocess-updated.4100/)
 	MemCpy((void*)0x074872D, "\x90\x90\x90\x90\x90\x90\x90\x90\x90", 9);
-
-	// Hack to make SA-MP think the game is always unpaused
-	MemCpy((void*)0x53E9B3, "\x75\x44\x90\x90\x90\x90", 6); // jne 0x53E9F9
-
-	// Hack to make the game run in the background when paused
-	MemPut < BYTE >(0x561AF6, 0x00); // mov byte ptr [0xB7CB49],01 -> mov byte ptr [0xB7CB49],00
-
 
 	// NOTE: all the alt tab hooks here are not working. not sure why.
 
@@ -440,13 +418,7 @@ static void WINAPI Load(HMODULE hModule)
 
 	CGammaRamp GammaRamp;
 
-	char module[MAX_PATH];
-	GetModuleFileName(hModule, module, sizeof(module));
-	std::string szModule(module);
-
-	std::string path = szModule.substr(0, szModule.find_last_of("\\"));
-
-	path.append("\\crashes.cfg");
+	std::string path = GetConfigPath(hModule);
 
 	ifstream ifile(path);
 	string type = "";
@@ -455,6 +427,9 @@ static void WINAPI Load(HMODULE hModule)
 	int brightness = NULL;
 	int mousefix = NULL;
 	bool unlockFps = false;
+	bool menuPause = false;
+	bool altTabPause = true;
+	bool menuMute = false;
 	if (ifile) {
 		while(ifile >> type >> enabled) {
 			if(type.compare("brightness") == 0) {
@@ -491,6 +466,18 @@ static void WINAPI Load(HMODULE hModule)
 			else if (type.compare("unlockfps") == 0 || type.compare("fpslimit") == 0)
 			{
 				unlockFps = unlockFps || enabled != 0;
+			}
+			else if (type.compare("menupause") == 0)
+			{
+				menuPause = enabled != 0;
+			}
+			else if (type.compare("menumute") == 0)
+			{
+				menuMute = enabled != 0;
+			}
+			else if (type.compare("alttabpause") == 0)
+			{
+				altTabPause = enabled != 0;
 			}
 			else if (type.compare("nopostfx") == 0)
 			{
@@ -529,6 +516,10 @@ static void WINAPI Load(HMODULE hModule)
 		ofile << "interiorreflections 1" << endl;
 		ofile << "unlockfps 0" << endl;
 		ofile << "nopostfx 0" << endl;
+		ofile << "menupause 0" << endl;
+		ofile << "alttabpause 1" << endl;
+		ofile << "borderless 0" << endl;
+		ofile << "menumute 0" << endl;
 		ofile.close();
 
 		brightness = -1;
@@ -554,11 +545,36 @@ static void WINAPI Load(HMODULE hModule)
 		readfile << "interiorreflections - set to 0 to disable interior reflections" << endl;
 		readfile << "unlockfps - set to 1 to remove SA-MP's 100 fps limit. set to 0 to keep the limit. This replaces the old fpslimit setting, which still works the same way as before (1 removes the limit). (NOTE: This may cause issues with newer SA-MP releases)." << endl;
 		readfile << "nopostfx - set to 1 to disable post effects." << endl;
+		readfile << "menupause - set to 1 to fully pause the game and its sounds while in the pause menu. In SA-MP, you will appear paused to other players. set to 0 to keep the game running in the menu." << endl;
+		readfile << "alttabpause - set to 0 to keep the game running when you alt tab out. set to 1 to pause it." << endl;
+		readfile << "borderless - set to 1 to run fullscreen in a borderless window, so alt tabbing is instant. use with alttabpause 0 to keep the game running in the background." << endl;
+		readfile << "menumute - set to 1 to mute all GTA sounds while in the pause menu, even if the game keeps running." << endl;
 		readfile.close();
 	}
 
-	checkForUpdate();
-	
+	if (menuPause)
+	{
+		EnableMenuPause();
+	}
+	else
+	{
+		// Hack to make SA-MP think the game is always unpaused
+		MemCpy((void*)0x53E9B3, "\x75\x44\x90\x90\x90\x90", 6); // jne 0x53E9F9
+
+		// Hack to make the game run in the background when paused
+		MemPut < BYTE >(0x561AF6, 0x00); // mov byte ptr [0xB7CB49],01 -> mov byte ptr [0xB7CB49],00
+	}
+
+	if (menuMute)
+	{
+		EnableMenuMute();
+	}
+
+	if (!altTabPause)
+	{
+		DisableAltTabPause();
+	}
+
 	bool laststate = false;
 	int previousbrightness = -1;
 	if(brightness != -1 || mousefix == 1)
